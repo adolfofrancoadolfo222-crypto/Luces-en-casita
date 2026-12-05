@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Control de luces</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--text:#1b1f24;--muted:#6b7280;--off:#e3e6ea;--on:#16a34a;--ont:#fff;--bad:#dc2626;--acc:#2563eb;--acct:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1318;--card:#1a2028;--text:#e8ecf1;--muted:#98a2b3;--off:#2a323d;--on:#22c55e;--ont:#06260f;--bad:#f87171;--acc:#60a5fa;--acct:#07182e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1318;--card:#1a2028;--text:#e8ecf1;--muted:#98a2b3;--off:#2a323d;--on:#22c55e;--ont:#06260f;--bad:#f87171;--acc:#60a5fa;--acct:#07182e;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:22px;margin:0}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 8px}
+.st{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
+#dot{width:10px;height:10px;border-radius:50%;background:var(--bad)}
+#dot.ok{background:var(--on)}
+button{font:inherit;border:0;border-radius:14px;cursor:pointer}
+#conn{width:100%;margin-top:14px;padding:14px;background:var(--acc);color:var(--acct);font-weight:600}
+.hint{font-size:13px;color:var(--muted);margin:8px 0 0}
+.msg,.alert{margin:12px 0 0;padding:10px 12px;border-radius:12px;font-size:14px;background:var(--card);border:1px solid var(--bad);color:var(--bad)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.lamp{padding:22px 8px;background:var(--off);color:var(--text);font-weight:600;font-size:17px;border:2px solid transparent}
+.lamp.on{background:var(--on);color:var(--ont)}
+.lamp.offline{border-color:var(--bad);opacity:.55}
+.lamp:disabled{opacity:.5;cursor:default}
+.all{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:22px}
+.all button{padding:14px;background:var(--card);color:var(--text);border:1px solid var(--off);font-weight:600}
+.all button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Control de luces</h1><div class="st"><span id="dot"></span><span id="stx">Desconectado</span></div></header>
+<button id="conn">Conectar</button>
+<p class="hint">Cierra antes otras apps Bluetooth (nRF Connect, la terminal) para que no ocupen la conexión.</p>
+<p id="msg" class="msg" hidden></p>
+<p id="alert" class="alert" hidden></p>
+<section id="grid"></section>
+<div class="all"><button id="allon">Encender todo</button><button id="alloff">Apagar todo</button></div>
+</main>
+<script>
+const SVC='6e400001-b5a0-f393-e0a9-e50e24dcca9e',RXU='6e400002-b5a0-f393-e0a9-e50e24dcca9e',TXU='6e400003-b5a0-f393-e0a9-e50e24dcca9e';
+// [clave del firmware, nombre en pantalla, nodo]. Mismo orden que LABELS en cyd_panel.ino
+const L=[['sala','Sala',0],['comedor','Comedor',0],['cocina','Cocina',0],['patio','Patio',0],['cochera','Cochera',0],['marquesina','Marquesina',0],['escaleras','Escaleras',1],['recamara 1','Recámara 1',1],['recamara 2','Recámara 2',1],['recamara f','Recámara F',1]];
+const NODES=['Planta baja','Planta alta'];
+const $=id=>document.getElementById(id);
+let dev=null,rx=null,buf='',q=Promise.resolve(),state=L.map(()=>'?');
+
+function note(t){const m=$('msg');m.textContent=t;m.hidden=!t}
+function setSt(t,ok){$('stx').textContent=t;$('dot').className=ok?'ok':''}
+
+function render(){
+  const g=$('grid');g.innerHTML='';
+  const down=NODES.map((_,n)=>L.every((l,i)=>l[2]!==n||state[i]==='offline'));
+  NODES.forEach((n,ni)=>{
+    const h=document.createElement('h2');h.textContent=n+(down[ni]?' · sin enlace':'');g.appendChild(h);
+    const row=document.createElement('div');row.className='row';
+    L.forEach((l,i)=>{
+      if(l[2]!==ni)return;
+      const b=document.createElement('button');
+      b.className='lamp '+state[i];b.textContent=l[1];
+      b.disabled=!rx||state[i]==='offline';
+      b.onclick=()=>send('toggle '+(i+1));
+      row.appendChild(b);
+    });
+    g.appendChild(row);
+  });
+  const bad=NODES.filter((_,n)=>down[n]);
+  const a=$('alert');a.hidden=!(rx&&bad.length);a.textContent='Sin enlace con: '+bad.join(', ');
+  $('conn').textContent=rx?'Desconectar':'Conectar';
+  $('allon').disabled=$('alloff').disabled=!rx;
+}
+
+function send(t){
+  q=q.then(async()=>{
+    if(!rx)return;
+    try{const d=new TextEncoder().encode(t+'\n');await(rx.writeValueWithResponse?rx.writeValueWithResponse(d):rx.writeValue(d))}
+    catch(e){note('No se pudo enviar: '+e.message)}
+  });
+}
+
+function setS(i,s){if(i<0||i>=L.length)return;s=s.toLowerCase();state[i]=s==='on'?'on':s==='off'?'off':'offline'}
+
+function line(t){
+  t=t.trim();if(!t)return;let m;
+  if(m=t.match(/^(\d+)\s+(.+):\s*(ON|OFF|sin enlace)$/i))setS(+m[1]-1,m[3]);
+  else if(m=t.match(/^(.+):\s*(ON|OFF|sin enlace)$/i))setS(L.findIndex(x=>x[0]===m[1].toLowerCase()),m[2]);
+  else if(m=t.match(/^(.+):\s*(conectado|DESCONECTADO)$/i)){
+    const n=NODES.findIndex(x=>x.toLowerCase()===m[1].toLowerCase());
+    if(n>=0){
+      if(/^desc/i.test(m[2]))L.forEach((l,i)=>{if(l[2]===n)state[i]='offline'});
+      else send('estado');
+    }
+  }
+  render();
+}
+
+function onData(e){
+  buf+=new TextDecoder().decode(e.target.value);
+  let k;while((k=buf.indexOf('\n'))>=0){line(buf.slice(0,k));buf=buf.slice(k+1)}
+}
+
+function onDisc(){rx=null;state=L.map(()=>'?');setSt('Desconectado',false);render()}
+
+function errText(e){
+  if(e&&e.name==='NotFoundError')return 'No se eligió ningún dispositivo.';
+  if(e&&e.name==='SecurityError')return 'Esta página no tiene permiso de Bluetooth. Ábrela en Chrome para Android.';
+  return 'Error: '+(e&&e.message?e.message:e);
+}
+
+async function connect(){
+  try{
+    note('');
+    if(!dev){
+      dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}],optionalServices:[SVC]});
+      dev.addEventListener('gattserverdisconnected',onDisc);
+    }
+    setSt('Conectando…',false);
+    const srv=await dev.gatt.connect();
+    const svc=await srv.getPrimaryService(SVC);
+    rx=await svc.getCharacteristic(RXU);
+    const tx=await svc.getCharacteristic(TXU);
+    await tx.startNotifications();
+    tx.addEventListener('characteristicvaluechanged',onData);
+    setSt('Conectado',true);
+    send('estado');
+  }catch(e){rx=null;setSt('Desconectado',false);note(errText(e))}
+  render();
+}
+
+$('conn').onclick=()=>{if(rx&&dev&&dev.gatt.connected)dev.gatt.disconnect();else connect()};
+$('allon').onclick=()=>send('todas on');
+$('alloff').onclick=()=>send('todas off');
+if(!navigator.bluetooth){note('Este navegador no soporta Web Bluetooth. Abre la página en Chrome para Android.');$('conn').disabled=true}
+render();
+</script>
+</body>
+</html>
