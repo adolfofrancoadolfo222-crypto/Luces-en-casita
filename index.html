@@ -43,9 +43,11 @@ button{font:inherit;border:0;border-radius:14px;cursor:pointer}
 </main>
 <script>
 const SVC='6e400001-b5a0-f393-e0a9-e50e24dcca9e',RXU='6e400002-b5a0-f393-e0a9-e50e24dcca9e',TXU='6e400003-b5a0-f393-e0a9-e50e24dcca9e';
-// [clave del firmware, nombre en pantalla, nodo]. Mismo orden que LABELS en cyd_panel.ino
-const L=[['sala','Sala',0],['comedor','Comedor',0],['cocina','Cocina',0],['patio','Patio',0],['cochera','Cochera',0],['marquesina','Marquesina',0],['escaleras','Escaleras',1],['recamara 1','Recámara 1',1],['recamara 2','Recámara 2',1],['recamara f','Recámara F',1]];
-const NODES=['Planta baja','Planta alta'];
+// [clave del firmware, nombre en pantalla, nodo, grupo]. Mismo orden que LABELS en panel_035.ino
+// La clave va en minusculas y sin acentos ni ñ. Nodo = posicion en NODE_NAMES del panel. Grupo = posicion en GROUPS
+const L=[['sala','Sala',0,0],['comedor','Comedor',0,0],['cochera','Cochera',0,0],['patio','Patio',0,0],['marquesina','Marquesina',0,0],['escalera','Escalera',0,0],['cocina','Cocina',0,0],['fiesta','Fiesta',0,0],['recamara','Recámara',0,1],['bano','Baño',0,1],['pasillo','Pasillo',0,1],['palomar','Palomar',0,1]];
+const NODES=['Nodo 1'];   // mismo orden y nombres que NODE_NAMES en panel_035.ino
+const GROUPS=['Planta baja','Planta alta'];
 const $=id=>document.getElementById(id);
 let dev=null,rx=null,buf='',q=Promise.resolve(),state=L.map(()=>'?');
 
@@ -55,13 +57,14 @@ function setSt(t,ok){$('stx').textContent=t;$('dot').className=ok?'ok':''}
 function render(){
   const g=$('grid');g.innerHTML='';
   const down=NODES.map((_,n)=>L.every((l,i)=>l[2]!==n||state[i]==='offline'));
-  NODES.forEach((n,ni)=>{
-    const h=document.createElement('h2');h.textContent=n+(down[ni]?' · sin enlace':'');g.appendChild(h);
+  GROUPS.forEach((name,gi)=>{
+    const idx=L.map((l,i)=>i).filter(i=>L[i][3]===gi);
+    const h=document.createElement('h2');
+    h.textContent=name+(idx.length&&idx.every(i=>state[i]==='offline')?' · sin enlace':'');g.appendChild(h);
     const row=document.createElement('div');row.className='row';
-    L.forEach((l,i)=>{
-      if(l[2]!==ni)return;
+    idx.forEach(i=>{
       const b=document.createElement('button');
-      b.className='lamp '+state[i];b.textContent=l[1];
+      b.className='lamp '+state[i];b.textContent=L[i][1];
       b.disabled=!rx||state[i]==='offline';
       b.onclick=()=>send('toggle '+(i+1));
       row.appendChild(b);
